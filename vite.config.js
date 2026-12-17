@@ -30,30 +30,28 @@ export default defineConfig({
       configureServer(server) {
         // Serve locale files directly from app/locales in development mode
         server.middlewares.use('/locales', (req, res, next) => {
-          const url = req.url
-          if (url && url.endsWith('.json')) {
-            const fileName = url.substring(1) // Remove leading slash
-            
-            // Generate languages.json on-the-fly when requested
-            if (fileName === 'languages.json') {
-              const localesDir = resolve(process.cwd(), 'app', 'locales')
-              const languages = getAvailableLanguages(localesDir)
-              res.setHeader('Content-Type', 'application/json')
-              res.setHeader('Access-Control-Allow-Origin', '*')
-              res.end(JSON.stringify({ languages }))
-              return
-            }
-            
-            const localePath = resolve(process.cwd(), 'app', 'locales', fileName)
-            if (existsSync(localePath)) {
-              res.setHeader('Content-Type', 'application/json')
-              res.setHeader('Access-Control-Allow-Origin', '*')
-              const content = readFileSync(localePath, 'utf-8')
-              res.end(content)
-              return
+          const fileName = req.url?.slice(1)
+          if (!fileName?.endsWith('.json')) return next()
+
+          const localesDir = resolve(process.cwd(), 'app', 'locales')
+          let content
+          if (fileName === 'languages.json') {
+            content = JSON.stringify({ languages: getAvailableLanguages(localesDir) })
+          } else {
+            // Only serve regular files listed directly in the locales directory.
+            try {
+              const locale = readdirSync(localesDir, { withFileTypes: true })
+                .find(entry => entry.isFile() && entry.name === fileName)
+              if (!locale) return next()
+              content = readFileSync(join(localesDir, locale.name), 'utf-8')
+            } catch (error) {
+              if (error.code === 'ENOENT') return next()
+              return next(error)
             }
           }
-          next()
+          res.setHeader('Content-Type', 'application/json')
+          res.setHeader('Access-Control-Allow-Origin', '*')
+          res.end(content)
         })
       }
     },
@@ -122,7 +120,9 @@ function getAvailableLanguages(localesDir) {
   }
   
   try {
-    const files = readdirSync(localesDir)
+    const files = readdirSync(localesDir, { withFileTypes: true })
+      .filter(entry => entry.isFile())
+      .map(entry => entry.name)
     console.log('Files in locales directory:', files)
     
     const languages = files
@@ -143,4 +143,4 @@ function getAvailableLanguages(localesDir) {
     console.warn('Error reading locales directory:', error)
     return ['en', 'ru']
   }
-} 
+}
